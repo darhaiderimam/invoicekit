@@ -35,6 +35,7 @@ export function createBlankInvoice(
     discountRate: 0,
     notes: "",
     paymentTerms: "Net 14",
+    recurring: "none",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

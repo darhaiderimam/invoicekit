@@ -1,3 +1,4 @@
+import { BrandMark } from "@/components/BrandMark";
 import { formatMoney, lineAmount } from "@/lib/calc";
 import type { TemplateProps } from "@/components/templates/shared";
 import { useTemplateModel } from "@/components/templates/shared";
@@ -11,9 +12,14 @@ export function AgencyTemplate(props: TemplateProps) {
     <article className="tpl tpl-agency" style={{ ["--tpl-accent" as string]: accent }}>
       <div className="tpl-agency__banner">
         <div>
-          <p className="tpl-agency__mark">{company.logoText}</p>
+          <p className="tpl-agency__mark">
+            <BrandMark company={company} />
+          </p>
           <h1>Statement of fees</h1>
           <p className="tpl-muted">{company.name} · Creative & marketing operations</p>
+          {invoice.recurring && invoice.recurring !== "none" ? (
+            <p className="tpl-muted">Retainer · {invoice.recurring}</p>
+          ) : null}
         </div>
         <div className="tpl-agency__chip">
           <span className={`status status-${invoice.status}`}>{invoice.status}</span>

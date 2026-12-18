@@ -1,3 +1,4 @@
+import { BrandMark } from "@/components/BrandMark";
 import { formatMoney, lineAmount } from "@/lib/calc";
 import type { TemplateProps } from "@/components/templates/shared";
 import { useTemplateModel } from "@/components/templates/shared";
@@ -10,7 +11,10 @@ export function MinimalTemplate(props: TemplateProps) {
     <article className="tpl tpl-minimal">
       <header className="tpl-minimal__head">
         <div>
-          <p className="tpl-minimal__brand">{company.name}</p>
+          <p className="tpl-minimal__brand">
+            <BrandMark company={company} />
+          </p>
+          <p className="tpl-muted">{company.name}</p>
           <p className="tpl-muted">{company.website}</p>
         </div>
         <div className="tpl-right">

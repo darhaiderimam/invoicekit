@@ -14,10 +14,15 @@ Designed for **Vercel** (Next.js, no Python, no required database — `localStor
 - **4 templates**: Classic, Modern, Minimal, Agency (switch live)
 - Invoice list with status filter (`draft` / `sent` / `paid` / `void`)
 - Line items, tax %, discount %, multi-currency
+- **Logo upload** (data URL) or logo text fallback on every template
+- **Recurring / retainer** intervals + generate next period
+- **Shareable** `/i/[id]?p=…` links (payload encoded in the URL, no DB)
+- **CSV line-item import** (description, quantity, unitPrice)
+- **Email & mark sent** (mailto with totals + share link)
 - Client directory + bill-to snapshot on each invoice
-- Company profile (brand mark text, accent color, tax ID)
+- Company profile (brand mark, accent color, tax ID)
 - Duplicate invoice, export JSON, Print / PDF
-- Demo seed data + reset
+- Demo seed data, **Load demo**, and **Clear all**
 - Vitest + GitHub Actions CI
 
 ## Quick start

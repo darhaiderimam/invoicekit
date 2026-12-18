@@ -10,6 +10,7 @@ export const DEFAULT_COMPANY: CompanyProfile = {
   taxId: "TAX-HYD-8821",
   logoText: "HYDAR",
   accentColor: "#0f766e",
+  logoDataUrl: "",
 };
 
 export function sampleClients(): Client[] {
@@ -77,6 +78,7 @@ export function sampleInvoices(clients: Client[]): Invoice[] {
       discountRate: 0.05,
       notes: "Includes one revision round on creative.",
       paymentTerms: "Net 15 · Wire or ACH",
+      recurring: "none",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     },
@@ -113,6 +115,7 @@ export function sampleInvoices(clients: Client[]): Invoice[] {
       discountRate: 0,
       notes: "",
       paymentTerms: "Net 30",
+      recurring: "monthly",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     },

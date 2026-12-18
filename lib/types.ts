@@ -2,6 +2,8 @@ export type InvoiceStatus = "draft" | "sent" | "paid" | "void";
 
 export type TemplateId = "classic" | "modern" | "minimal" | "agency";
 
+export type RecurringInterval = "none" | "monthly" | "quarterly" | "yearly";
+
 export interface CompanyProfile {
   name: string;
   email: string;
@@ -11,6 +13,8 @@ export interface CompanyProfile {
   taxId: string;
   logoText: string;
   accentColor: string;
+  /** Optional logo as data URL (localStorage-friendly). */
+  logoDataUrl: string;
 }
 
 export interface Client {
@@ -44,6 +48,7 @@ export interface Invoice {
   discountRate: number;
   notes: string;
   paymentTerms: string;
+  recurring: RecurringInterval;
   createdAt: string;
   updatedAt: string;
 }
@@ -60,6 +65,13 @@ export interface AppState {
   company: CompanyProfile;
   clients: Client[];
   invoices: Invoice[];
+}
+
+/** Payload embedded in share links (no localStorage required for viewer). */
+export interface SharePayload {
+  v: 1;
+  invoice: Invoice;
+  company: CompanyProfile;
 }
 
 export const TEMPLATE_META: Record<
@@ -85,3 +97,10 @@ export const TEMPLATE_META: Record<
 };
 
 export const CURRENCIES = ["USD", "EUR", "GBP", "AED", "PKR", "CAD", "AUD"] as const;
+
+export const RECURRING_META: Record<RecurringInterval, string> = {
+  none: "One-time",
+  monthly: "Monthly retainer",
+  quarterly: "Quarterly",
+  yearly: "Yearly",
+};

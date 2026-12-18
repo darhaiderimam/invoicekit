@@ -1,39 +1,134 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { InvoiceTemplateView } from "@/components/templates";
 import { formatMoney, invoiceTotals } from "@/lib/calc";
+import { parseLineItemsCsv } from "@/lib/csv";
 import { uid } from "@/lib/ids";
 import {
   createBlankInvoice,
   duplicateInvoice,
   snapshotClient,
 } from "@/lib/invoiceFactory";
+import { generateNextPeriod } from "@/lib/recurring";
+import { buildShareUrl } from "@/lib/share";
 import {
+  clearAllData,
   deleteInvoice,
+  loadDemoData,
   loadState,
-  resetDemoData,
   saveCompany,
   upsertClient,
   upsertInvoice,
 } from "@/lib/storage";
 import {
   CURRENCIES,
+  RECURRING_META,
   TEMPLATE_META,
   type AppState,
   type Client,
+  type CompanyProfile,
   type Invoice,
   type InvoiceStatus,
+  type RecurringInterval,
   type TemplateId,
 } from "@/lib/types";
 
 type Tab = "invoices" | "editor" | "clients" | "company";
+
+type ShareResult = "shared" | "aborted" | "unavailable";
+
+async function tryNativeShare(data: {
+  title: string;
+  text: string;
+  url: string;
+}): Promise<ShareResult> {
+  if (typeof navigator === "undefined" || typeof navigator.share !== "function") {
+    return "unavailable";
+  }
+
+  const attempts: ShareData[] = [];
+
+  // Windows prefers a file payload for the system Share sheet.
+  try {
+    const file = new File(
+      [`${data.title}\n\n${data.text}\n\n${data.url}\n`],
+      "invoice-share.txt",
+      { type: "text/plain" },
+    );
+    const withFile: ShareData = {
+      title: data.title,
+      text: data.text,
+      files: [file],
+    };
+    if (!navigator.canShare || navigator.canShare(withFile)) {
+      attempts.push(withFile);
+    }
+  } catch {
+    // File constructor / canShare may fail in older browsers.
+  }
+
+  const withUrl: ShareData = {
+    title: data.title,
+    text: data.text,
+    url: data.url,
+  };
+  if (!navigator.canShare || navigator.canShare(withUrl)) {
+    attempts.push(withUrl);
+  }
+
+  // Long encoded URLs often fail `url` — put link in text instead.
+  attempts.push({
+    title: data.title,
+    text: `${data.text}\n${data.url}`,
+  });
+
+  for (const attempt of attempts) {
+    try {
+      await navigator.share(attempt);
+      return "shared";
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return "aborted";
+      }
+    }
+  }
+  return "unavailable";
+}
+
+function ShareIcon() {
+  return (
+    <svg
+      className="btn-share__icon"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle cx="18" cy="5" r="2.5" stroke="currentColor" strokeWidth="1.75" />
+      <circle cx="6" cy="12" r="2.5" stroke="currentColor" strokeWidth="1.75" />
+      <circle cx="18" cy="19" r="2.5" stroke="currentColor" strokeWidth="1.75" />
+      <path
+        d="M8.5 10.8 15.5 6.7M8.5 13.2l7 4.1"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 export function Studio() {
   const [state, setState] = useState<AppState | null>(null);
   const [tab, setTab] = useState<Tab>("invoices");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | InvoiceStatus>("all");
+  const [shareSheet, setShareSheet] = useState<{
+    url: string;
+    title: string;
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     const loaded = loadState();
@@ -62,10 +157,22 @@ export function Studio() {
   }
 
   function openNew() {
-    const client = data.clients[0];
-    if (!client) return;
+    let client = data.clients[0];
+    let nextState = data;
+    if (!client) {
+      client = {
+        id: uid("cli"),
+        name: "New client",
+        email: "",
+        company: "New client",
+        address: "",
+        notes: "",
+      };
+      nextState = upsertClient(data, client);
+      setState(nextState);
+    }
     const inv = createBlankInvoice(
-      data.invoices.map((i) => i.number),
+      nextState.invoices.map((i) => i.number),
       client,
     );
     setState((prev) => (prev ? upsertInvoice(prev, inv) : prev));
@@ -117,16 +224,94 @@ export function Studio() {
     URL.revokeObjectURL(url);
   }
 
-  function handleReset() {
-    if (!window.confirm("Reset to demo data? This replaces local invoices.")) return;
-    const seeded = resetDemoData();
+  function handleClear() {
+    if (!window.confirm("Clear all invoices and clients from this browser?")) return;
+    const empty = clearAllData();
+    setState(empty);
+    setActiveId(null);
+    setTab("invoices");
+  }
+
+  function handleLoadDemo() {
+    if (
+      data.invoices.length > 0 &&
+      !window.confirm("Replace current data with the demo invoices?")
+    ) {
+      return;
+    }
+    const seeded = loadDemoData();
     setState(seeded);
     setActiveId(seeded.invoices[0]?.id ?? null);
     setTab("invoices");
   }
 
+  function handleNextPeriod(source: Invoice) {
+    const next = generateNextPeriod(
+      source,
+      data.invoices.map((i) => i.number),
+    );
+    setState((prev) => (prev ? upsertInvoice(prev, next) : prev));
+    setActiveId(next.id);
+    setTab("editor");
+  }
+
+  async function handleShare(invoice: Invoice) {
+    const url = buildShareUrl(invoice, data.company);
+    const title = `Invoice ${invoice.number} · ${data.company.name}`;
+    const text = `${invoice.clientSnapshot.company || invoice.clientSnapshot.name} — ${invoice.number}`;
+    const payload = { url, title, text };
+
+    const opened = await tryNativeShare(payload);
+    if (opened === "shared" || opened === "aborted") return;
+    // Native sheet unavailable / rejected long URL — open in-app share window.
+    setShareSheet(payload);
+  }
+
+  function handleMailtoSent(invoice: Invoice) {
+    const email = invoice.clientSnapshot.email.trim();
+    if (!email) {
+      window.alert("Add a client email on the bill-to snapshot first.");
+      return;
+    }
+    const totals = invoiceTotals(invoice);
+    // Keep mailto short — embedding the share token blows past browser URL limits.
+    const subject = `Invoice ${invoice.number} from ${data.company.name}`;
+    const body = [
+      `Hi ${invoice.clientSnapshot.name || "there"},`,
+      "",
+      `Please find invoice ${invoice.number} for ${formatMoney(totals.total, invoice.currency)}.`,
+      `Due: ${invoice.dueDate}`,
+      `Payment terms: ${invoice.paymentTerms || "—"}`,
+      "",
+      "I've also copied a shareable invoice link to the clipboard — paste it below if helpful.",
+      "",
+      "Thanks,",
+      data.company.name,
+      data.company.email,
+    ].join("\n");
+
+    const href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const shareUrl = buildShareUrl(invoice, data.company);
+    void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
+
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    patchInvoice({ ...invoice, status: "sent" });
+  }
+
   return (
     <div className="studio">
+      {shareSheet ? (
+        <ShareSheet
+          {...shareSheet}
+          onClose={() => setShareSheet(null)}
+        />
+      ) : null}
       <nav className="studio-nav no-print">
         {(
           [
@@ -150,8 +335,11 @@ export function Studio() {
           <button type="button" className="btn btn-primary" onClick={openNew}>
             New invoice
           </button>
-          <button type="button" className="btn btn-ghost" onClick={handleReset}>
-            Reset demo
+          <button type="button" className="btn btn-ghost" onClick={handleLoadDemo}>
+            Load demo
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={handleClear}>
+            Clear all
           </button>
         </div>
       </nav>
@@ -218,6 +406,9 @@ export function Studio() {
           onChange={patchInvoice}
           onPrint={handlePrint}
           onExport={handleExportJson}
+          onShare={() => handleShare(active)}
+          onMailtoSent={() => handleMailtoSent(active)}
+          onNextPeriod={() => handleNextPeriod(active)}
         />
       ) : null}
 
@@ -267,13 +458,21 @@ function Editor({
   onChange,
   onPrint,
   onExport,
+  onShare,
+  onMailtoSent,
+  onNextPeriod,
 }: {
   state: AppState;
   invoice: Invoice;
   onChange: (invoice: Invoice) => void;
   onPrint: () => void;
   onExport: () => void;
+  onShare: () => void;
+  onMailtoSent: () => void;
+  onNextPeriod: () => void;
 }) {
+  const csvRef = useRef<HTMLInputElement>(null);
+
   function setField<K extends keyof Invoice>(key: K, value: Invoice[K]) {
     onChange({ ...invoice, [key]: value });
   }
@@ -315,6 +514,26 @@ function Editor({
     );
   }
 
+  function importCsv(file: File) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? "");
+      const items = parseLineItemsCsv(text);
+      if (!items.length) {
+        window.alert("No line items found in that CSV.");
+        return;
+      }
+      const replace = window.confirm(
+        `Import ${items.length} line(s)? OK replaces current lines; Cancel appends.`,
+      );
+      setField(
+        "lineItems",
+        replace ? items : [...invoice.lineItems, ...items],
+      );
+    };
+    reader.readAsText(file);
+  }
+
   const totals = invoiceTotals(invoice);
 
   return (
@@ -323,7 +542,14 @@ function Editor({
         <h2>Editor · {invoice.number}</h2>
         <div className="row-actions">
           <button type="button" className="btn btn-primary" onClick={onPrint}>
-            Print / PDF
+            Print / Save PDF
+          </button>
+          <button type="button" className="btn btn-share" onClick={onShare}>
+            <ShareIcon />
+            Share
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={onMailtoSent}>
+            Email &amp; mark sent
           </button>
           <button type="button" className="btn btn-ghost" onClick={onExport}>
             Export JSON
@@ -407,6 +633,21 @@ function Editor({
           </select>
         </label>
         <label>
+          Recurring
+          <select
+            value={invoice.recurring}
+            onChange={(e) =>
+              setField("recurring", e.target.value as RecurringInterval)
+            }
+          >
+            {(Object.keys(RECURRING_META) as RecurringInterval[]).map((id) => (
+              <option key={id} value={id}>
+                {RECURRING_META[id]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           Tax rate %
           <input
             type="number"
@@ -436,6 +677,15 @@ function Editor({
           />
         </label>
       </div>
+
+      {invoice.recurring !== "none" ? (
+        <p className="hint">
+          Retainer set to {RECURRING_META[invoice.recurring]}.{" "}
+          <button type="button" className="btn btn-ghost" onClick={onNextPeriod}>
+            Generate next period
+          </button>
+        </p>
+      ) : null}
 
       <h3>Bill-to snapshot</h3>
       <div className="editor-grid">
@@ -489,7 +739,35 @@ function Editor({
         </label>
       </div>
 
-      <h3>Line items</h3>
+      <div className="panel-head" style={{ marginTop: "0.5rem" }}>
+        <h3>Line items</h3>
+        <div className="row-actions">
+          <input
+            ref={csvRef}
+            type="file"
+            accept=".csv,text/csv"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) importCsv(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => csvRef.current?.click()}
+          >
+            Import CSV
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={addLine}>
+            Add line
+          </button>
+        </div>
+      </div>
+      <p className="hint">
+        CSV columns: description, quantity, unitPrice (header optional).
+      </p>
       <div className="lines">
         {invoice.lineItems.map((item) => (
           <div key={item.id} className="line-row">
@@ -522,9 +800,6 @@ function Editor({
             </button>
           </div>
         ))}
-        <button type="button" className="btn btn-ghost" onClick={addLine}>
-          Add line
-        </button>
       </div>
 
       <div className="editor-grid">
@@ -552,8 +827,8 @@ function Editor({
       </div>
 
       <p className="hint">
-        Tip: save a new client under Clients, then pick them here. Preview updates
-        live below — use Print / PDF for a deploy-friendly export.
+        Tip: copy a share link (encoded in the URL, no database), email &amp; mark
+        sent, or print/PDF. Retainer invoices can spawn the next period.
       </p>
     </section>
   );
@@ -658,9 +933,27 @@ function CompanyPanel({
   onChange,
 }: {
   state: AppState;
-  onChange: (company: AppState["company"]) => void;
+  onChange: (company: CompanyProfile) => void;
 }) {
   const c = state.company;
+  const logoRef = useRef<HTMLInputElement>(null);
+
+  function onLogoFile(file: File) {
+    if (!file.type.startsWith("image/")) {
+      window.alert("Please choose an image file.");
+      return;
+    }
+    if (file.size > 400_000) {
+      window.alert("Keep logos under ~400KB for localStorage.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      onChange({ ...c, logoDataUrl: String(reader.result ?? "") });
+    };
+    reader.readAsDataURL(file);
+  }
+
   return (
     <section className="panel no-print">
       <div className="panel-head">
@@ -680,6 +973,46 @@ function CompanyPanel({
             value={c.logoText}
             onChange={(e) => onChange({ ...c, logoText: e.target.value })}
           />
+        </label>
+        <label className="span-2">
+          Logo image
+          <div className="logo-upload">
+            {c.logoDataUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className="brand-logo" src={c.logoDataUrl} alt="Logo preview" />
+            ) : (
+              <span className="hint">No image — logo text is used on templates.</span>
+            )}
+            <input
+              ref={logoRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onLogoFile(file);
+                e.target.value = "";
+              }}
+            />
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => logoRef.current?.click()}
+              >
+                Upload logo
+              </button>
+              {c.logoDataUrl ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => onChange({ ...c, logoDataUrl: "" })}
+                >
+                  Remove
+                </button>
+              ) : null}
+            </div>
+          </div>
         </label>
         <label>
           Email
@@ -726,5 +1059,113 @@ function CompanyPanel({
         </label>
       </div>
     </section>
+  );
+}
+
+function ShareSheet({
+  url,
+  title,
+  text,
+  onClose,
+}: {
+  url: string;
+  title: string;
+  text: string;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      window.prompt("Copy this share link:", url);
+    }
+  }
+
+  async function retryNative() {
+    const result = await tryNativeShare({ title, text, url });
+    if (result === "shared" || result === "aborted") onClose();
+  }
+
+  const apps = [
+    {
+      label: "Email",
+      href: `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(`${text}\n\n${url}`)}`,
+    },
+    {
+      label: "WhatsApp",
+      href: `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`,
+    },
+    {
+      label: "LinkedIn",
+      href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(url)}`,
+    },
+    {
+      label: "X",
+      href: `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`,
+    },
+    {
+      label: "Facebook",
+      href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`,
+    },
+  ];
+
+  return (
+    <div className="share-sheet-backdrop no-print" role="presentation" onClick={onClose}>
+      <div
+        className="share-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Share link"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="share-sheet__head">
+          <div className="share-sheet__title">
+            <ShareIcon />
+            <strong>Share link</strong>
+          </div>
+          <button type="button" className="share-sheet__close" onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </header>
+
+        <div className="share-sheet__card">
+          <div className="share-sheet__card-body">
+            <strong>{title}</strong>
+            <span title={url}>{url}</span>
+          </div>
+          <button type="button" className="btn btn-ghost" onClick={copyLink}>
+            {copied ? "Copied" : "Copy link"}
+          </button>
+        </div>
+
+        <p className="share-sheet__label">Share using</p>
+        <div className="share-sheet__apps">
+          <button type="button" className="share-sheet__app" onClick={() => void retryNative()}>
+            <span className="share-sheet__app-icon" aria-hidden>
+              ⎋
+            </span>
+            System share
+          </button>
+          {apps.map((app) => (
+            <a
+              key={app.label}
+              className="share-sheet__app"
+              href={app.href}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span className="share-sheet__app-icon" aria-hidden>
+                {app.label[0]}
+              </span>
+              {app.label}
+            </a>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

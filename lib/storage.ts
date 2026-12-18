@@ -1,4 +1,4 @@
-import { seedState } from "@/lib/sample";
+import { DEFAULT_COMPANY, seedState } from "@/lib/sample";
 import type { AppState, CompanyProfile, Client, Invoice } from "@/lib/types";
 
 const KEY = "invoicekit.v1";
@@ -18,7 +18,7 @@ export function loadState(): AppState {
       window.localStorage.setItem(KEY, JSON.stringify(seeded));
       return seeded;
     }
-    return parsed;
+    return migrateState(parsed);
   } catch {
     return seedState();
   }
@@ -64,7 +64,32 @@ export function saveCompany(state: AppState, company: CompanyProfile): AppState 
   return next;
 }
 
-export function resetDemoData(): AppState {
+function migrateState(state: AppState): AppState {
+  const company = {
+    ...DEFAULT_COMPANY,
+    ...state.company,
+    logoDataUrl: state.company.logoDataUrl ?? "",
+  };
+  const invoices = state.invoices.map((inv) => ({
+    ...inv,
+    recurring: inv.recurring ?? "none",
+  }));
+  return { ...state, company, invoices };
+}
+
+/** Wipe invoices/clients; keep a blank company profile shell. */
+export function clearAllData(): AppState {
+  const empty: AppState = {
+    company: { ...DEFAULT_COMPANY },
+    clients: [],
+    invoices: [],
+  };
+  saveState(empty);
+  return empty;
+}
+
+/** Restore the sample invoices + clients. */
+export function loadDemoData(): AppState {
   const seeded = seedState();
   saveState(seeded);
   return seeded;

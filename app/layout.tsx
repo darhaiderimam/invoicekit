@@ -27,7 +27,7 @@ const mono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   title: "InvoiceKit — multi-template invoice studio",
   description:
-    "Agency invoice studio with Classic, Modern, Minimal, and Agency templates. Clients, tax, discounts, statuses, print/PDF — Next.js, Vercel-ready.",
+    "Agency invoice studio with four templates, logo upload, retainers, CSV import, shareable links, and print/PDF — Next.js, Vercel-ready.",
 };
 
 export default function RootLayout({

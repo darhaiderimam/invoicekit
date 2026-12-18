@@ -1,3 +1,4 @@
+import { BrandMark } from "@/components/BrandMark";
 import { formatMoney, lineAmount } from "@/lib/calc";
 import type { TemplateProps } from "@/components/templates/shared";
 import { useTemplateModel } from "@/components/templates/shared";
@@ -10,7 +11,9 @@ export function ModernTemplate(props: TemplateProps) {
   return (
     <article className="tpl tpl-modern" style={{ ["--tpl-accent" as string]: accent }}>
       <aside className="tpl-modern__side">
-        <p className="tpl-modern__logo">{company.logoText}</p>
+        <p className="tpl-modern__logo">
+          <BrandMark company={company} className="brand-logo--on-dark" />
+        </p>
         <p className="tpl-modern__status">{invoice.status}</p>
         <div className="tpl-modern__meta">
           <p>{invoice.number}</p>

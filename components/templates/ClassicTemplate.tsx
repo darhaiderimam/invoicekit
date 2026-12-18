@@ -1,3 +1,4 @@
+import { BrandMark } from "@/components/BrandMark";
 import { formatMoney, lineAmount } from "@/lib/calc";
 import type { TemplateProps } from "@/components/templates/shared";
 import { useTemplateModel } from "@/components/templates/shared";
@@ -10,9 +11,14 @@ export function ClassicTemplate(props: TemplateProps) {
     <article className="tpl tpl-classic">
       <header className="tpl-classic__head">
         <div>
-          <p className="tpl-eyebrow">{company.logoText}</p>
+          <p className="tpl-eyebrow">
+            <BrandMark company={company} />
+          </p>
           <h1>Invoice</h1>
           <p className="tpl-muted">{company.name}</p>
+          {invoice.recurring && invoice.recurring !== "none" ? (
+            <p className="tpl-muted">Recurring · {invoice.recurring}</p>
+          ) : null}
         </div>
         <div className="tpl-right">
           <p>
